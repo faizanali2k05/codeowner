@@ -8,6 +8,7 @@
 
 use alloc::borrow::ToOwned;
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
 
@@ -140,23 +141,123 @@ impl Pattern {
         if parts.is_empty() {
             return false;
         }
-        if self.anchored {
-            self.matches_at(0, &parts, 0)
-        } else {
-            (0..parts.len()).any(|start| self.matches_at(0, &parts, start))
+        if !self.segments.iter().any(|s| matches!(s, Segment::AnyDepth)) {
+            // The common case needs no dynamic-programming state.
+            let matches_at = |start: usize| {
+                let remaining = &parts[start..];
+                let count = self.segments.len();
+                remaining.len() >= count
+                    && self.terminal_ok(start + count, parts.len())
+                    && self
+                        .segments
+                        .iter()
+                        .zip(remaining)
+                        .all(|(segment, part)| segment.matches(part))
+            };
+            return if self.anchored {
+                matches_at(0)
+            } else {
+                (0..parts.len()).any(matches_at)
+            };
         }
+
+        // reachable[i] means the previous pattern prefix can consume i path
+        // segments. AnyDepth is a prefix OR instead of recursive backtracking.
+        // This bounds segment-level work to O(pattern segments * path segments)
+        // with O(path segments) extra state, even with many ** segments.
+        let mut reachable = vec![false; parts.len() + 1];
+        let mut next = vec![false; parts.len() + 1];
+        if self.anchored {
+            reachable[0] = true;
+        } else {
+            reachable[..parts.len()].fill(true);
+        }
+
+        for segment in &self.segments {
+            match segment {
+                Segment::AnyDepth => {
+                    let mut seen = false;
+                    for (output, previous) in next.iter_mut().zip(&reachable) {
+                        seen |= *previous;
+                        *output = seen;
+                    }
+                }
+                _ => {
+                    next[0] = false;
+                    for (i, part) in parts.iter().enumerate() {
+                        next[i + 1] = reachable[i] && segment.matches(part);
+                    }
+                }
+            }
+            core::mem::swap(&mut reachable, &mut next);
+            if !reachable.iter().any(|&state| state) {
+                return false;
+            }
+        }
+        reachable
+            .iter()
+            .enumerate()
+            .any(|(i, &state)| state && self.terminal_ok(i, parts.len()))
     }
 
-    fn matches_at(&self, pi: usize, parts: &[&str], si: usize) -> bool {
-        if pi == self.segments.len() {
-            return self.terminal_ok(si, parts.len());
+    /// Whether this pattern is provably a superset of another pattern.
+    ///
+    /// Returns true for known coverage cases, such as a universal catch-all,
+    /// equivalent patterns, and literal directory prefixes. A false result
+    /// means coverage was not proven, not necessarily that the patterns differ.
+    /// Arbitrary glob language inclusion is deliberately not attempted.
+    ///
+    /// ```
+    /// use codeowner::Pattern;
+    /// let broad = Pattern::new("/src/").unwrap();
+    /// let narrow = Pattern::new("/src/internal/*.rs").unwrap();
+    /// assert!(broad.provably_covers(&narrow));
+    /// assert!(!narrow.provably_covers(&broad));
+    /// ```
+    #[must_use]
+    pub fn provably_covers(&self, other: &Self) -> bool {
+        // Both catch every nonempty repository-relative path.
+        if matches!(self.raw.as_str(), "*" | "**") {
+            return true;
         }
-        match &self.segments[pi] {
-            // `**` consumes any number of segments, including none.
-            Segment::AnyDepth => (si..=parts.len()).any(|k| self.matches_at(pi + 1, parts, k)),
-            seg => {
-                si < parts.len() && seg.matches(parts[si]) && self.matches_at(pi + 1, parts, si + 1)
-            }
+
+        // Identical compiled segments with compatible anchoring and terminal
+        // semantics are safe even when the original spellings differ.
+        if self.segments == other.segments
+            && (!self.anchored || other.anchored)
+            && (self.dir_only == other.dir_only || (!self.dir_only && self.trailing_literal))
+        {
+            return true;
+        }
+
+        // A literal directory (including /dir/**) can dominate more specific
+        // patterns. Strip a trailing AnyDepth, which accepts any suffix.
+        let prefix: &[Segment] = if matches!(self.segments.last(), Some(Segment::AnyDepth)) {
+            &self.segments[..self.segments.len() - 1]
+        } else {
+            &self.segments
+        };
+        if prefix.is_empty()
+            || !prefix.iter().all(|s| matches!(s, Segment::Literal(_)))
+            || (self.anchored && !other.anchored)
+        {
+            return false;
+        }
+
+        // A trailing slash needs at least one path component after the prefix.
+        // A ** component alone might consume zero, so it cannot prove that.
+        let covers_at = |start: usize| {
+            let rest = &other.segments[start + prefix.len()..];
+            !self.dir_only || other.dir_only || rest.iter().any(|s| !matches!(s, Segment::AnyDepth))
+        };
+        if self.anchored {
+            other.segments.starts_with(prefix) && covers_at(0)
+        } else {
+            other
+                .segments
+                .windows(prefix.len())
+                .enumerate()
+                .any(|(i, window)| window == prefix && covers_at(i))
         }
     }
 
@@ -193,7 +294,7 @@ fn glob_match(pattern: &str, text: &str) -> bool {
     let (mut star, mut backtrack) = (None, 0usize);
 
     while ti < t.len() {
-        if pi < p.len() && (p[pi] == '?' || p[pi] == t[ti]) {
+        if pi < p.len() && (p[pi] == '?' || (p[pi] != '*' && p[pi] == t[ti])) {
             pi += 1;
             ti += 1;
         } else if pi < p.len() && p[pi] == '*' {
