@@ -251,6 +251,15 @@ impl fmt::Display for ParseError {
     }
 }
 
+/// An earlier rule made redundant by a single later covering rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShadowedRule<'a> {
+    /// The redundant earlier rule.
+    pub rule: &'a Rule,
+    /// A later rule that matches every path matched by the earlier rule.
+    pub shadowed_by: &'a Rule,
+}
+
 /// A parsed CODEOWNERS file.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CodeOwners {
@@ -352,19 +361,46 @@ impl CodeOwners {
     /// Rules that can never take effect, because a later rule always wins for
     /// everything they match.
     ///
-    /// A cheap, useful lint: it catches the classic mistake of putting a
-    /// specific rule above the catch-all instead of below it.
+    /// Detection is conservative: duplicate/equivalent patterns, universal
+    /// catch-alls, and provable literal directory coverage are recognized.
+    /// See [`Self::shadowed_details`] for the covering rule and its line.
     #[must_use]
     pub fn shadowed(&self) -> Vec<&Rule> {
+        self.shadowed_details()
+            .into_iter()
+            .map(|detail| detail.rule)
+            .collect()
+    }
+
+    /// Redundant rules and the later rules that provably cover them.
+    ///
+    /// Results are ordered by the earlier rule's source line. If multiple
+    /// later rules individually cover a rule, the last one is reported.
+    /// Partial overlaps and coverage by a *union* of later patterns are not
+    /// reported. This avoids guessing based on example paths.
+    ///
+    /// ```
+    /// use codeowner::CodeOwners;
+    /// let owners = CodeOwners::parse("/src/private/*.rs @alice\n/src/ @team");
+    /// let details = owners.shadowed_details();
+    /// assert_eq!(details[0].rule.line, 1);
+    /// assert_eq!(details[0].shadowed_by.line, 2);
+    /// ```
+    #[must_use]
+    pub fn shadowed_details(&self) -> Vec<ShadowedRule<'_>> {
         self.rules
             .iter()
             .enumerate()
-            .filter(|(i, rule)| {
+            .filter_map(|(i, rule)| {
                 self.rules[i + 1..]
                     .iter()
-                    .any(|later| later.pattern.as_str() == rule.pattern.as_str())
+                    .rev()
+                    .find(|later| later.pattern.provably_covers(&rule.pattern))
+                    .map(|later| ShadowedRule {
+                        rule,
+                        shadowed_by: later,
+                    })
             })
-            .map(|(_, rule)| rule)
             .collect()
     }
 
