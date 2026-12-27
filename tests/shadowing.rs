@@ -25,9 +25,8 @@ fn earlier_catch_all_is_not_shadowed_by_specific_rules() {
 
 #[test]
 fn literal_directory_coverage_and_duplicates() {
-    let owners = CodeOwners::parse(
-        "/src/internal/*.rs @a\n/src/**/tests/ @b\n/src/ @c\n/src/ @d\n",
-    );
+    let owners =
+        CodeOwners::parse("/src/internal/*.rs @a\n/src/**/tests/ @b\n/src/ @c\n/src/ @d\n");
     let details = owners.shadowed_details();
     assert_eq!(details.len(), 3);
     assert!(details.iter().all(|detail| detail.shadowed_by.line == 4));
@@ -92,9 +91,28 @@ fn wildcard_and_unicode_cases() {
 #[test]
 fn every_reported_coverage_contains_sample_matches() {
     let patterns = [
-        "*", "**", "a", "/a", "a/", "/a/", "a/*", "a/**", "/a/**/",
-        "/a/**/b", "/a/**/b/", "**/a", "**/a/", "a/b", "a/b/", "/a/*/b",
-        "/b/**/a", "b/", "?", "*.rs", "a/*.rs", "a/**/b/**",
+        "*",
+        "**",
+        "a",
+        "/a",
+        "a/",
+        "/a/",
+        "a/*",
+        "a/**",
+        "/a/**/",
+        "/a/**/b",
+        "/a/**/b/",
+        "**/a",
+        "**/a/",
+        "a/b",
+        "a/b/",
+        "/a/*/b",
+        "/b/**/a",
+        "b/",
+        "?",
+        "*.rs",
+        "a/*.rs",
+        "a/**/b/**",
     ];
     let components = ["a", "b", "file.rs"];
     let mut paths = Vec::new();
