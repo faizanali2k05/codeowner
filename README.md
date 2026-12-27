@@ -6,8 +6,8 @@
 Parse GitHub `CODEOWNERS` files and answer one question correctly: **who owns
 this file?**
 
-Zero dependencies. `no_std`. Every example in GitHub's official documentation
-is pinned as a test.
+Zero dependencies. `no_std` library with an optional command-line tool.
+Includes tests for the documented CODEOWNERS pattern examples.
 
 ```rust
 use codeowner::{CodeOwners, Owner};
@@ -92,14 +92,18 @@ assert_eq!(owners.errors()[0].to_string(), "line 2: `@bad!owner` is not a valid 
 | `.of(path)` | `Option<&[Owner]>` — the three states above |
 | `.rule_for(path)` | The winning rule, with its line number |
 | `.all_matching(path)` | Every matching rule, in file order |
-| `.shadowed()` | Rules that can never take effect |
+| `.shadowed()` | Rules proven redundant by a later rule |
+| `.shadowed_details()` | Redundant rules and their covering rules, with line numbers |
+| `Pattern::provably_covers(&other)` | Conservative pattern coverage check |
 | `.errors()` | Skipped lines with line numbers |
 | `Pattern::new(&str)` | Use the matcher on its own |
 | `Owner::parse(&str)` | `@user`, `@org/team`, or an email |
 
 `shadowed()` catches the most common CODEOWNERS mistake: putting a specific
 rule *above* the catch-all instead of below it. Last matching rule wins, so the
-specific rule silently never fires.
+specific rule silently never fires. Since 0.1.1, it recognizes duplicates,
+universal catch-alls, and provable directory coverage. Arbitrary glob inclusion
+and coverage by a union of multiple later rules are not attempted.
 
 ## Install
 
@@ -107,6 +111,57 @@ specific rule silently never fires.
 [dependencies]
 codeowner = "0.1"
 ```
+
+## Command-line tool (0.1.1)
+
+The CLI is opt-in; library users keep the same zero-dependency, no_std API.
+
+```sh
+cargo install codeowner --version 0.1.1 --features cli
+# For a checkout of this repository instead:
+cargo install --path . --features cli
+```
+
+Run from your repository root, or select a file with `--file`.
+
+```sh
+codeowner check
+codeowner check --deny-shadowed
+codeowner owners src/main.rs README.md
+codeowner owners --require-owned --file .github/CODEOWNERS src/main.rs
+```
+
+The checker reports invalid rules with line numbers and identifies provably
+shadowed rules. Shadowing is a warning by default; `--deny-shadowed` makes it
+a failure. The `owners` command distinguishes owned, deliberately unowned,
+and unmatched paths. `--require-owned` fails if any queried path has no owner.
+Invalid rules always fail validation.
+
+Without `--file`, the CLI searches `.github/CODEOWNERS`, `CODEOWNERS` and
+`docs/CODEOWNERS` in that order. It checks the file-size limit and UTF-8.
+Exit codes: **0** success, **1** invalid rules or policy failure,
+**2** usage or file I/O error.
+
+### GitHub Actions
+
+Add a job like this to a workflow in the repository you want to validate.
+The strict check fails if later rules make earlier rules redundant.
+
+```yaml
+name: CODEOWNERS validation
+on: [push, pull_request]
+jobs:
+  codeowners:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo install codeowner --version 0.1.1 --features cli --locked
+      - run: codeowner check --deny-shadowed
+```
+
+The checker validates syntax and matching locally; it does not query GitHub
+to validate account names, team membership, or repository permissions.
 
 ## Open questions
 
