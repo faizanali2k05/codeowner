@@ -248,9 +248,7 @@ impl Pattern {
         // A ** component alone might consume zero, so it cannot prove that.
         let covers_at = |start: usize| {
             let rest = &other.segments[start + prefix.len()..];
-            !self.dir_only
-                || other.dir_only
-                || rest.iter().any(|s| !matches!(s, Segment::AnyDepth))
+            !self.dir_only || other.dir_only || rest.iter().any(|s| !matches!(s, Segment::AnyDepth))
         };
         if self.anchored {
             other.segments.starts_with(prefix) && covers_at(0)
