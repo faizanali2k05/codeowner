@@ -1,6 +1,6 @@
 [package]
 name = "codeowner"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "Parse and match GitHub CODEOWNERS files. Correct pattern semantics, explicit unowned paths, error reporting with line numbers. Zero dependencies, no_std."
@@ -10,5 +10,14 @@ readme = "README.md"
 keywords = ["codeowners", "github", "ownership", "monorepo", "gitignore"]
 categories = ["development-tools", "parser-implementations", "no-std"]
 exclude = ["/.github", "/.gitignore"]
+
+[features]
+default = []
+cli = []
+
+[[bin]]
+name = "codeowner"
+path = "src/bin/codeowner.rs"
+required-features = ["cli"]
 
 [dependencies]
